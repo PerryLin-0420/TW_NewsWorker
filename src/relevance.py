@@ -4,11 +4,11 @@ non-economic stories (sports, crime, local news) cannot enter the summary just
 because they are trending, and tells the summarizer how economic and how
 bullish/bearish each selected story is.
 
-Two multilingual embedding models (CPU) each turn "title. feed summary" into a
-vector (title alone when no summary exists). Vectors are cached in a SQLite
+Multilingual embedding models (CPU) turn "title. feed summary" into a vector
+(title alone when no summary exists). Vectors are cached in a SQLite
 database keyed by model + input text, so retraining only embeds new texts. On top:
-  - relevance: P(qualified) = mean of two logistic regressions, one per embedding
-    model, both trained on hand labels + feedback
+  - relevance (Qwen3-Embedding-4B vectors): P(qualified) = logistic regression
+    trained on hand labels + feedback
   - Taiwan sentiment (e5 vectors only): zero-shot projection onto a 利多台灣 − 利空台灣 axis built
     from fixed prototype phrases (no labels); the projection is standardised with
     the mean/std of historical Taiwan articles (tw_axis.json) and mapped to
@@ -40,13 +40,15 @@ CLF_PATH = REL_DIR / "classifier.json"
 TW_AXIS_PATH = REL_DIR / "tw_axis.json"
 FEEDBACK_PATH = REL_DIR / "feedback.jsonl"
 EMB_DB = REL_DIR / "embeddings.sqlite"
-_MODEL_NAME = "intfloat/multilingual-e5-base"  # also the Taiwan-axis model
-# Relevance ensemble: model -> (input prefix, max tokens). harrier expects a task instruction.
+_MODEL_NAME = "intfloat/multilingual-e5-base"  # Taiwan-axis model
+# Embedding models: model -> (input prefix, max tokens). Qwen3 expects a task instruction.
 _MODELS = {
     _MODEL_NAME: ("query: ", 512),
-    "microsoft/harrier-oss-v1-0.6b": (
+    "Qwen/Qwen3-Embedding-4B": (
         "Instruct: Classify whether this news article has a significant economic impact on Taiwan\nQuery: ", 256),
 }
+# Models whose logistic regressions are averaged into P(qualified).
+_RELEVANCE_MODELS = ["Qwen/Qwen3-Embedding-4B"]
 # Fixed prototypes defining the Taiwan polarity axis; changing them requires recalibration.
 TW_POSITIVE = ["台灣出口訂單強勁、台股大漲、企業獲利創新高、利多台灣",
                "Taiwan exports surge, TAIEX rallies, record profits for Taiwanese firms"]
@@ -107,8 +109,8 @@ def _load_clf(path: Path) -> dict | None:
         return None
     clf = json.loads(path.read_text(encoding="utf-8"))
     trained = [m["model"] for m in clf.get("models", [])]
-    if trained != list(_MODELS):
-        logger.warning("%s 是以 %s 訓練，與目前模型 %s 不符，請重訓", path.name, trained, list(_MODELS))
+    if trained != _RELEVANCE_MODELS:
+        logger.warning("%s 是以 %s 訓練，與目前模型 %s 不符，請重訓", path.name, trained, _RELEVANCE_MODELS)
         return None
     return clf
 
@@ -177,12 +179,11 @@ def score_articles(items: list[tuple[str, str]]) -> dict | None:
     if not items:
         return {"econ": [], "tw_axis": []}
     texts = [article_text(t, s) for t, s in items]
-    probs, tw = [], None
+    probs = []
     for m in _clf["models"]:
         X = _embed(texts, m["model"])
         probs.append(1 / (1 + np.exp(-(X @ np.array(m["coef"]) + m["intercept"]))))
-        if m["model"] == _MODEL_NAME:
-            tw = X @ tw_axis_vector()
+    tw = _embed(texts, _MODEL_NAME) @ tw_axis_vector()
     return {"econ": np.mean(probs, axis=0).tolist(), "tw_axis": tw.tolist()}
 
 
@@ -267,7 +268,7 @@ def train(C: float = 8.0, summaries: dict[str, str] | None = None) -> None:
     texts = [article_text(t, summaries.get(t, "")) for t in titles]
     mk = lambda: LogisticRegression(C=C, max_iter=3000, class_weight="balanced")
     models, oof = [], []
-    for name in _MODELS:
+    for name in _RELEVANCE_MODELS:
         X = _embed(texts, name)
         p_m = cross_val_predict(mk(), X, y, cv=StratifiedKFold(5, shuffle=True, random_state=0),
                                 method="predict_proba")[:, 1]

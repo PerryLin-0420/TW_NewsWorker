@@ -3,7 +3,7 @@
 每天早上 08:00（台北時間）自動執行：
 
 1. 從 25 個國內外 RSS／API 來源抓取前一天的財經新聞
-2. 以經濟相關度雙模型（e5-base＋harrier）評分，每地區取分數最高的 12 篇送審
+2. 以經濟相關度模型（Qwen3-Embedding-4B）評分，每地區取分數最高的 12 篇送審
 3. 呼叫 Claude 依地區產生繁體中文重點摘要，並做第二層資格審查
 4. 以「台指期夜盤＋費半＋台積電 ADR」預測台股當日開盤方向，並給出加權指數、0050 未來 5 個交易日的 80% 可能範圍
 5. 組成 HTML Email 寄出；失敗時寄送監控告警
@@ -69,7 +69,7 @@
 pip install -r requirements.txt
 ```
 
-第一次執行會自動從 Hugging Face 下載 embedding 模型（約 1.1 GB），之後使用本機快取。
+第一次執行會自動從 Hugging Face 下載 embedding 模型（約 9 GB），之後使用本機快取。執行時 Qwen3-Embedding-4B 約占 16 GB 記憶體。
 
 ### 2. 環境變數
 
@@ -218,7 +218,7 @@ VIXTWN 只有 69 筆（期交所僅公開近約 4 個月），無法驗證。005
 | `sentiment_review.md` | 上表的審閱用表格 | — | — |
 | `tw_sentiment_labels.json` | 「對台灣」利多／利空標註 | 240 篇：利多 99、中性 60、利空 36、無關 45 | ❌ 用於驗證台灣評價軸 |
 | `tw_sample_titles.json` | 上表的抽樣標題清單 | 240 篇 | — |
-| `classifier.json` | 訓練好的經濟相關度分類器 | 768 維係數＋截距，n=795 | 推論用 |
+| `classifier.json` | 訓練好的經濟相關度分類器 | 2560 維係數＋截距，n=3544 | 推論用 |
 | `tw_axis.json` | 台灣評價軸的校準參數 | center、scale、n=5278 | 推論用 |
 
 **標籤合併規則**：`labels_*.json` 依檔名排序套用，後面的檔案覆蓋同標題的舊標籤；接著加入 `feedback.jsonl`，但同一標題若已有人工標籤，以人工為準。
@@ -239,12 +239,13 @@ python -m src.relevance
 
 | 用途 | 模型 | 連結 |
 |---|---|---|
-| 文章向量（經濟相關度、台灣評價） | **intfloat/multilingual-e5-base**（768 維，CPU 推論） | <https://huggingface.co/intfloat/multilingual-e5-base> |
-| 文章向量（經濟相關度） | **microsoft/harrier-oss-v1-0.6b**（1024 維，CPU float32 推論） | <https://huggingface.co/microsoft/harrier-oss-v1-0.6b> |
+| 文章向量（經濟相關度） | **Qwen/Qwen3-Embedding-4B**（2560 維，CPU float32 推論，約 0.6 篇/秒） | <https://huggingface.co/Qwen/Qwen3-Embedding-4B> |
+| 文章向量（台灣評價） | **intfloat/multilingual-e5-base**（768 維，CPU 推論） | <https://huggingface.co/intfloat/multilingual-e5-base> |
+| 曾採用 | microsoft/harrier-oss-v1-0.6b（1024 維，與 e5-base 雙模型平均；2026-12 改為 Qwen3-Embedding-4B） | <https://huggingface.co/microsoft/harrier-oss-v1-0.6b> |
 | 曾比較、未採用 | intfloat/multilingual-e5-small（384 維）、multilingual-e5-large（1024 維）、Qwen/Qwen3-Embedding-0.6B | <https://huggingface.co/intfloat/multilingual-e5-large> |
 | 摘要與第二層審查 | Claude（經由 `claude -p` CLI，使用 CLI 預設模型） | — |
 
-E5 的輸入一律加上 `query: ` 前綴；harrier 加上任務指令 `Instruct: Classify whether this news article has a significant economic impact on Taiwan` 換行 `Query: `。兩者都做 L2 正規化。harrier 預設以 bf16 載入，在 CPU 上約慢 5 倍，因此強制 float32。分類器檔案記錄訓練時的模型清單，與目前模型不一致時會停用並提示重訓。
+E5 的輸入一律加上 `query: ` 前綴；Qwen3 加上任務指令 `Instruct: Classify whether this news article has a significant economic impact on Taiwan` 換行 `Query: `，最多 256 token。兩者都做 L2 正規化。Qwen3 預設以 bf16 載入，在 CPU 上明顯較慢，因此強制 float32。分類器檔案記錄訓練時的模型清單，與目前模型不一致時會停用並提示重訓。
 
 向量存在 `data/relevance/embeddings.sqlite`，以「模型＋輸入文字（含前綴）的 SHA-1」為鍵：同一篇文章的輸入文字可能隨後續抓到的摘要或全文而改變（已標註文章中約 41%），以文字而非標題為鍵才不會用到舊向量。重訓時只需計算新文字的向量。
 
@@ -255,11 +256,11 @@ E5 的輸入一律加上 `query: ` 前綴；harrier 加上任務指令 `Instruct
 ### 1. 經濟相關度閘門（第一層）
 
 $$
-x_i^{(1)}=\text{E5}(t_i),\qquad x_i^{(2)}=\text{harrier}(t_i),\qquad
-P_i=\tfrac12\Big[\sigma\big(w_1^\top x_i^{(1)}+b_1\big)+\sigma\big(w_2^\top x_i^{(2)}+b_2\big)\Big]
+x_i=\text{Qwen3-4B}(t_i),\qquad
+P_i=\sigma\big(w^\top x_i+b\big)
 $$
 
-$t_i$ 為「標題. 摘要前 300 字」。兩組 $w,b$ 各自以邏輯迴歸（`C=8`、`class_weight="balanced"`）用同一份人工標籤＋回饋標籤訓練，評分時取兩個機率的平均。
+$t_i$ 為「標題. 摘要前 300 字」。$w,b$ 以邏輯迴歸（`C=8`、`class_weight="balanced"`）用人工標籤＋回饋標籤訓練。
 
 剔除條件：
 
@@ -335,6 +336,20 @@ Claude 依「是否對台灣經濟有影響」逐篇審查，不符合者列入 
 - 時間切分（每次只用之前的資料訓練、預測下一次）較貼近上線情境：保留 90% 通過文章時，駁回率由 27.2% 降到 22.7%（差 −4.2 個百分點，95% 信賴區間 −8.1～−1.0）
 - 本節的 AUC 為同期間隨機切分，高於時間切分（e5 約 0.79），實際上線的重疊會比圖上更寬
 - 不使用 Claude 駁回標籤、只以人工標註訓練時，駁回率明顯較高，駁回標籤是第一層最有效的訓練資料
+
+**改用 Qwen3-Embedding-4B（2026-12-07）**：以 3,544 篇標註（人工 281＋Claude 回饋 3,263）比較，同一任務指令與 256 token 上限，只換模型：
+
+| 設定 | 隨機 5-fold AUC | 時間切分 AUC（49 天，2,749 篇） | 保留 90% 通過文章時送審中的駁回比例 |
+|---|---|---|---|
+| e5-base＋harrier（舊） | 0.852 | 0.827 | 15.7% |
+| harrier 單獨 | 0.851 | 0.821 | 16.0% |
+| **Qwen3-4B 單獨（現行）** | **0.879** | **0.868** | **13.6%** |
+| harrier＋Qwen3-4B | 0.877 | 0.866 | 13.6% |
+
+- 以「天」為單位重抽 1,000 次：相對舊雙模型，AUC +0.041（95% 信賴區間 +0.028～+0.052），駁回比例 −2.0 個百分點（−3.4～−0.4）；再與 e5 或 harrier 平均反而略差，因此只用 4B
+- 舊門檻沿用：門檻 0.6 時保留 72.6% 通過文章、剔除 88.2% 駁回文章（舊為 69.9%／87.9%）；門檻 0.3 時剔除率由 39.7% 升到 54.5%
+- 代價：CPU 推論約 0.6 篇/秒，每日約 270 篇新文章需 5～6 分鐘（舊模型約 30 秒）
+- 標籤的上限：同一標題被 Claude 判過多次的 259 篇中，15% 前後結論不一致，AUC 不可能接近 1
 
 ---
 
