@@ -16,6 +16,8 @@ ROOT = Path(__file__).parent.parent
 load_dotenv(ROOT / ".env")
 
 _CLAUDE_CODE_BASE = Path.home() / "AppData" / "Roaming" / "Claude" / "claude-code"
+# Pinned so summaries and layer-2 verdicts do not drift when the CLI default changes.
+_MODEL = "claude-opus-5-5"
 
 # The CLI reports auth failures on stdout with an empty stderr, so match on text.
 _AUTH_ERROR_MARKERS = (
@@ -129,7 +131,7 @@ def auth_status() -> dict:
 def call_claude(prompt: str, timeout: int = 120) -> str:
     exe = find_claude_exe()
     result = subprocess.run(
-        [exe, "-p", prompt, "--output-format", "text"],
+        [exe, "-p", prompt, "--model", _MODEL, "--output-format", "text"],
         capture_output=True,
         text=True,
         timeout=timeout,

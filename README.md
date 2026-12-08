@@ -243,7 +243,7 @@ python -m src.relevance
 | 文章向量（台灣評價） | **intfloat/multilingual-e5-base**（768 維，CPU 推論） | <https://huggingface.co/intfloat/multilingual-e5-base> |
 | 曾採用 | microsoft/harrier-oss-v1-0.6b（1024 維，與 e5-base 雙模型平均；2026-12 改為 Qwen3-Embedding-4B） | <https://huggingface.co/microsoft/harrier-oss-v1-0.6b> |
 | 曾比較、未採用 | intfloat/multilingual-e5-small（384 維）、multilingual-e5-large（1024 維）、Qwen/Qwen3-Embedding-0.6B | <https://huggingface.co/intfloat/multilingual-e5-large> |
-| 摘要與第二層審查 | Claude（經由 `claude -p` CLI，使用 CLI 預設模型） | — |
+| 摘要與第二層審查 | **Claude Opus 5.5**（`claude-opus-5-5`，經由 `claude -p --model` 固定，不隨 CLI 預設模型改變） | — |
 
 E5 的輸入一律加上 `query: ` 前綴；Qwen3 加上任務指令 `Instruct: Classify whether this news article has a significant economic impact on Taiwan` 換行 `Query: `，最多 256 token。兩者都做 L2 正規化。Qwen3 預設以 bf16 載入，在 CPU 上明顯較慢，因此強制 float32。分類器檔案記錄訓練時的模型清單，與目前模型不一致時會停用並提示重訓。
 
