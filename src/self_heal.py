@@ -61,8 +61,9 @@ Rules:
 - Check your fix with exactly this command (it exits 0 only when the fix holds):
   {verify_cmd}
 - If the problem cannot be fixed in code or config (site down, paywall, network), change nothing.
-- End with a plain-English report of at most 3 lines: root cause and what you changed.
-  It becomes the body of the commit message.
+- Finish with a line containing only REPORT: followed by at most 3 lines in English
+  (root cause and what you changed). That block becomes the commit message body, so it
+  must be English even if you otherwise answer in another language.
 """
 
 
@@ -251,17 +252,21 @@ def _run_agent(prompt: str, workdir: Path, timeout: int) -> str:
     return r.stdout.strip()
 
 
-def _commit_message(sources: list[str], email: bool, report: str, verify_out: str) -> str:
+def _commit_message(email: bool, report: str, verify_out: str) -> str:
+    # Name only what verification confirmed, not every source the agent was given.
+    fixed = [ln[len("FIXED"):].strip() for ln in verify_out.splitlines() if ln.startswith("FIXED ")]
     parts = []
-    if sources:
-        parts.append("RSS source " + ", ".join(sources))
+    if fixed:
+        parts.append("RSS source " + ", ".join(fixed))
     if email:
         parts.append("email sending")
     subject = "Self-heal: fix " + " and ".join(parts)
     if len(subject) > 72:
         subject = subject[:69] + "..."
-    report_tail = "\n".join(report.splitlines()[-6:])
-    return (f"{subject}\n\n{report_tail}\n\nVerification:\n{verify_out.strip()}\n\n"
+    # The agent may answer in another language; only the REPORT: block is meant for git.
+    body = report.rsplit("REPORT:", 1)[1].strip() if "REPORT:" in report else ""
+    body = "\n".join(body.splitlines()[:3]) or "(agent gave no REPORT: block)"
+    return (f"{subject}\n\n{body}\n\nVerification:\n{verify_out.strip()}\n\n"
             "Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>")
 
 
@@ -363,7 +368,7 @@ def run(outcome: dict, log_file: Path | None = None) -> dict | None:
             return result
 
         _git("add", "-A", cwd=workdir)
-        _git("commit", "-m", _commit_message(sources, email, result["report"], v.stdout),
+        _git("commit", "-m", _commit_message(email, result["report"], v.stdout),
              cwd=workdir)
         sha = _git("rev-parse", "HEAD", cwd=workdir).strip()
         result.update(status="committed", commit=sha)
