@@ -197,6 +197,14 @@ def pipeline(dry_run: bool = False) -> bool:
         except Exception as exc:
             logger.error("Monitor 執行錯誤: %s", exc)
 
+    # 5. Self-heal: after everything else, so a repair never delays the digest.
+    if not dry_run:
+        try:
+            from src import self_heal
+            self_heal.run(outcome, log_file=log_path)
+        except Exception as exc:
+            logger.error("Self-heal error: %s", exc)
+
     _remove_run_handler(ts)
     return success
 

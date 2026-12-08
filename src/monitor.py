@@ -2,7 +2,7 @@
 Monitor — 規則式健康檢查與告警（不使用 LLM）
 - 依 pipeline 回報的 outcome 分類失敗，決定是否寄告警
 - 跨執行追蹤每個來源的連續失敗次數，達門檻才提醒
-- 永不自動改寫 config.json；來源異動一律人工決定
+- 本模組不改寫 config.json；RSS / Email 失敗的自動修正見 self_heal.py
 """
 import json
 import logging
@@ -51,7 +51,7 @@ _REASON_GUIDE = {
     "sources": (
         "來源持續失敗",
         "以下來源已連續失敗多次，可能已永久失效（改版或關閉）。\n"
-        "請手動檢查並在 config.json 調整或移除。系統不會自動改動設定。",
+        "self_heal 每次執行後會嘗試自動修正；仍失敗者請手動檢查並在 config.json 調整或移除。",
     ),
 }
 

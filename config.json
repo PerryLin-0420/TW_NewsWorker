@@ -389,6 +389,11 @@
     "source_failure_alert_threshold": 6,
     "log_lines_in_alert": 60
   },
+  "self_heal": {
+    "enabled": true,
+    "timeout_seconds": 900,
+    "log_lines": 80
+  },
   "market_correlation": {
     "rolling_window_days": 60,
     "recent_days": 63,
