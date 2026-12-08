@@ -32,8 +32,9 @@ ROOT = Path(__file__).parent.parent
 logger = logging.getLogger("self_heal")
 
 _VERIFY_CMD = "python -m src.self_heal --verify"
+_PROBE_CMD = "python -m src.self_heal --probe"
 _AGENT_TOOLS = ["Read", "Edit", "Glob", "Grep", "WebFetch", "WebSearch",
-                f"Bash({_VERIFY_CMD})", f"Bash({_VERIFY_CMD} *)"]
+                f"Bash({_VERIFY_CMD})", f"Bash({_VERIFY_CMD} *)", f"Bash({_PROBE_CMD} *)"]
 _EMAIL_CHECK_SUBJECT = "[News Worker] self-heal email check"
 
 _PROMPT = """\
@@ -52,6 +53,10 @@ Rules:
 - Never remove or rename a source in config.json. If a feed moved, find the publisher's
   current official feed URL (WebSearch / WebFetch) and update its "url" only.
 - Credentials live in .env, which is not in this worktree; never try to read or change them.
+- To see what a URL really returns with the crawler's own headers (status, content type,
+  start of body), run: python -m src.self_heal --probe "<url>"
+- A site that blocks the crawler (HTTP 401/403, bot challenge, paywall) is not fixable:
+  never spoof a browser User-Agent or otherwise work around the block.
 - Keep the change minimal and match the existing code style.
 - Check your fix with exactly this command (it exits 0 only when the fix holds):
   {verify_cmd}
@@ -86,6 +91,18 @@ def fetch_errors(sources: list[dict]) -> dict[str, str | None]:
                                             c["request_timeout"], None),
             sources))
     return {r["name"]: r["error"] for r in results}
+
+
+def probe(url: str) -> None:
+    """Print what a URL returns to the crawler: status, content type, start of body."""
+    import requests
+    from src import crawler
+    try:
+        r = requests.get(url, timeout=20, headers=crawler._HEADERS)
+        print(f"HTTP {r.status_code} | {r.headers.get('content-type')} | {len(r.text)} chars")
+        print(r.text[:800])
+    except Exception as exc:
+        print(f"{type(exc).__name__}: {exc}")
 
 
 def recheck_sources(names: list[str]) -> dict[str, str]:
@@ -378,11 +395,16 @@ def run(outcome: dict, log_file: Path | None = None) -> dict | None:
 def main() -> None:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser(description="Verify a self-heal fix")
-    parser.add_argument("--verify", action="store_true", required=True)
+    parser = argparse.ArgumentParser(description="Verify a self-heal fix, or probe a URL")
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--verify", action="store_true")
+    mode.add_argument("--probe", metavar="URL")
     parser.add_argument("--sources", nargs="+", default=[])
     parser.add_argument("--email", action="store_true")
     args = parser.parse_args()
+    if args.probe:
+        probe(args.probe)
+        return
     sys.exit(0 if verify(args.sources, args.email) else 1)
 
 
